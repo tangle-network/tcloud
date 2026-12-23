@@ -119,12 +119,14 @@ pnpm --dir packages/tcloud test:e2e
 tcloud-agent
   ├── Agent / agent() — run-until loop over the sandbox bridge
   ├── TangleToolProvider — unified Tangle capability surface for Pi tools
-  └── Pi extension — tangle tool (Pi 0.65+)
+  └── Pi extension — tangle tool, plus the older wallet tool (Pi 0.65+)
 ```
 
 ## Older code kept in this repository
 
 Signed crypto payment and operator routing from an earlier product are still in the source. Tangle does not offer paying with crypto today. Use an API key.
+
+If you made a wallet with an earlier version, `~/.tcloud/wallets.json` holds its private keys. Keep that file private and never commit it.
 
 ## License
 
