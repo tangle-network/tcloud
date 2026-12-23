@@ -1,6 +1,6 @@
 # tcloud
 
-TypeScript SDK, CLI, and private inference agent for [Tangle AI Cloud](https://router.tangle.tools) — decentralized LLM inference with operator routing, reputation-based selection, and anonymous payments via ShieldedCredits.
+TypeScript SDK and CLI for [Tangle Router](https://router.tangle.tools), one API for models from many providers, and for Tangle Sandbox.
 
 **`npm install @tangle-network/tcloud`**
 
@@ -9,7 +9,7 @@ TypeScript SDK, CLI, and private inference agent for [Tangle AI Cloud](https://r
 | Package | Description | npm |
 |---------|-------------|-----|
 | [`@tangle-network/tcloud`](./packages/tcloud/) | SDK + CLI | [![npm](https://img.shields.io/npm/v/@tangle-network/tcloud)](https://www.npmjs.com/package/@tangle-network/tcloud) |
-| [`tcloud-agent`](./packages/tcloud-agent/) | Private inference agent + Pi extension | — |
+| [`tcloud-agent`](./packages/tcloud-agent/) | Agent run loop over Tangle sandboxes, plus a Pi extension | — |
 
 ## Quick Start
 
@@ -22,13 +22,9 @@ const client = new TCloud({ apiKey: 'sk-tan-...' })
 const answer = await client.ask('What is Tangle?')
 
 // Streaming
-for await (const chunk of client.askStream('Explain decentralized AI')) {
+for await (const chunk of client.askStream('Explain vector search')) {
   process.stdout.write(chunk)
 }
-
-// Private mode (anonymous, no API key needed)
-const shielded = TCloud.shielded()
-await shielded.ask('Hello from the shadows')
 ```
 
 ## All Endpoints
@@ -73,54 +69,17 @@ await client.batchStatus('batch-id')
 await client.videoGenerate({ prompt: 'A sunset timelapse' })
 await client.videoStatus('video-id')
 
-// Models & operators
+// Models
 await client.models()
 await client.searchModels('llama')
-await client.operators()
 ```
-
-## Blueprint Routing
-
-Route requests to specific Tangle Blueprint operators:
-
-```ts
-const client = new TCloud({
-  apiKey: 'sk-tan-...',
-  routing: {
-    mode: 'operator',           // 'operator' | 'provider' | 'auto'
-    blueprintId: '1',           // route to operators under this Blueprint
-    serviceId: '42',            // pin to a specific service instance
-    prefer: '0x70997970...',    // pin to a specific operator address
-    strategy: 'lowest-latency', // routing strategy
-  },
-})
-```
-
-## Rotating client
-
-```ts
-import { TCloud } from '@tangle-network/tcloud'
-
-const client = TCloud.rotating({
-  apiKey: process.env.TANGLE_API_KEY,
-  routing: { strategy: 'min-exposure' },
-})
-await client.ask('Hello privately')
-console.log(client.getRotationStats())
-// { callsByOperator: { 'op-a': 1 }, currentOperator: 'op-a' }
-```
-
-Rotation strategies: `round-robin`, `random`, `min-exposure` (per-call dispatch, stateless only — sandbox-harness sessions are rejected).
 
 ## CLI
 
 ```bash
 npx @tangle-network/tcloud chat "Hello"              # chat
-npx @tangle-network/tcloud chat --private "Anon"     # anonymous inference
 npx @tangle-network/tcloud models                    # list models
 npx @tangle-network/tcloud search "Tangle docs" --provider exa --max-results 5
-npx @tangle-network/tcloud operators                 # list operators
-npx @tangle-network/tcloud wallet generate           # create shielded wallet
 npx @tangle-network/tcloud credits balance           # check credits
 ```
 
@@ -155,15 +114,17 @@ pnpm --dir packages/tcloud test:e2e
 ```
 @tangle-network/tcloud (SDK + CLI)
   ├── TCloudClient — OpenAI-compatible, covers all 11 v1 endpoints
-  ├── ShieldedClient — EIP-712 SpendAuth, auto-replenish, privacy proxy
-  ├── Routing — X-Tangle-Blueprint / Service / Operator / Routing headers
-  └── CLI — chat, models, operators, credits, wallet
+  └── CLI — chat, models, search, credits, keys
 
 tcloud-agent
   ├── Agent / agent() — run-until loop over the sandbox bridge
   ├── TangleToolProvider — unified Tangle capability surface for Pi tools
-  └── Pi extension — tangle + tcloud_wallet tools (Pi 0.65+)
+  └── Pi extension — tangle tool (Pi 0.65+)
 ```
+
+## Older code kept in this repository
+
+Signed crypto payment and operator routing from an earlier product are still in the source. Tangle does not offer paying with crypto today. Use an API key.
 
 ## License
 

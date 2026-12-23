@@ -1,6 +1,6 @@
 # tcloud
 
-TypeScript SDK and CLI for [Tangle Router](https://router.tangle.tools): model routing, sandbox-backed agent calls, operator routing, and anonymous payments via ShieldedCredits.
+TypeScript SDK and CLI for [Tangle Router](https://router.tangle.tools): call models from many providers and run agents in Tangle sandboxes with one API key.
 
 Zero framework dependencies. Pure `fetch` + SSE. Works in Node.js, Deno, Bun, and edge runtimes.
 
@@ -16,13 +16,11 @@ Zero framework dependencies. Pure `fetch` + SSE. Works in Node.js, Deno, Bun, an
   - [Budget-Derived Child Keys](#budget-derived-child-keys)
   - [Streaming](#streaming)
   - [Full Chat Completion](#full-chat-completion)
-  - [Private Inference](#private-inference)
   - [Embeddings](#embeddings)
   - [Web Search](#web-search)
   - [Video & Avatar Generation](#video--avatar-generation)
   - [Async Jobs](#async-jobs)
-  - [Operator Routing](#operator-routing)
-  - [Models and Operators](#models-and-operators)
+  - [Models](#models)
   - [API Key Management](#api-key-management)
   - [Cost Estimation](#cost-estimation)
   - [Spending Limits](#spending-limits)
@@ -31,11 +29,11 @@ Zero framework dependencies. Pure `fetch` + SSE. Works in Node.js, Deno, Bun, an
   - [Chat](#chat)
   - [Browse](#browse)
   - [Credits and Keys](#credits-and-keys)
-  - [Wallet Management](#wallet-management)
 - [Configuration](#configuration)
 - [OpenAI SDK Compatibility](#openai-sdk-compatibility)
 - [Vercel AI SDK Compatibility](#vercel-ai-sdk-compatibility)
 - [Examples](#examples)
+- [Older code kept in this package](#older-code-kept-in-this-package)
 - [License](#license)
 
 ## Installation
@@ -65,7 +63,7 @@ const client = new TCloud({
   model: 'gpt-4o-mini',
 })
 
-const answer = await client.ask('What is Tangle Network?') // string
+const answer = await client.ask('What is Tangle?') // string
 console.log(answer)
 ```
 
@@ -237,19 +235,6 @@ console.log(completion.choices[0].message.content)
 // completion.usage => { prompt_tokens, completion_tokens, total_tokens }
 ```
 
-### Private Inference
-
-Anonymous inference with no API key. Uses EIP-712 SpendAuth signatures — the operator verifies payment without learning your identity.
-
-```ts
-import { TCloud } from '@tangle-network/tcloud'
-
-const client = TCloud.shielded()
-const answer = await client.ask('Hello from the shadows')
-```
-
-Under the hood: generates an ephemeral wallet, signs a SpendAuth payload, and sends it as an `X-Payment-Signature` header. The operator validates the cryptographic proof and serves inference without knowing who you are.
-
 ### Embeddings
 
 ```ts
@@ -327,31 +312,7 @@ const status = await client.avatarJobStatus(job.job_id)
 // returns AvatarJobStatus { job_id, status, result?, error? }
 ```
 
-### Operator Routing
-
-Route requests to specific operators or use strategy-based selection:
-
-```ts
-const client = new TCloud({
-  apiKey: 'sk-tan-...',
-  routing: {
-    prefer: 'operator-slug',    // specific operator
-    strategy: 'lowest-latency', // or 'lowest-price', 'highest-reputation'
-    region: 'us-east',          // geographic preference
-  },
-})
-```
-
-The gateway selects the best operator based on a composite score (reputation 40%, latency 30%, price 30%) and returns the selection in response headers:
-
-```ts
-// After a request, check which operator served it:
-// X-Tangle-Operator: <slug>
-// X-Tangle-Price-Input: <per-token>
-// X-Tangle-Price-Output: <per-token>
-```
-
-### Models and Operators
+### Models
 
 ```ts
 // List all available models
@@ -362,12 +323,6 @@ models.forEach(m => console.log(m.id, m._provider))
 // Search models by name, provider, or capability
 const llamas = await client.searchModels('llama') // returns Model[]
 const anthropic = await client.searchModels('anthropic')
-
-// List active operators with stats
-const { operators, stats } = await client.operators()
-// returns { operators: Operator[], stats: any }
-// Operator: { id, slug, name, status, endpointUrl, reputationScore, avgLatencyMs, models, ... }
-console.log(`${stats.activeOperators} operators serving ${stats.totalModels} models`)
 
 // Check credit balance
 const credits = await client.credits() // returns CreditBalance
@@ -446,7 +401,6 @@ tcloud auth status             # Check current auth
 ```bash
 npx @tangle-network/tcloud chat "Explain zero-knowledge proofs"
 npx @tangle-network/tcloud chat -m meta-llama/llama-4-maverick "Hello"
-npx @tangle-network/tcloud chat --private "Anonymous request"  # ShieldedCredits mode
 npx @tangle-network/tcloud chat                                # Interactive mode
 ```
 
@@ -456,7 +410,6 @@ npx @tangle-network/tcloud chat                                # Interactive mod
 tcloud models                  # List available models
 tcloud models -s llama         # Search models
 tcloud search "Tangle docs" --provider exa --max-results 5
-tcloud operators               # List active operators
 ```
 
 ### Credits and Keys
@@ -476,18 +429,6 @@ tcloud decide "Customer wants a refund for two dead units" --choice action=refun
 tcloud systemone "The filing cites 37 precedents." -n strength="How strong is the motion?"
 tcloud key-info
 ```
-
-### Wallet Management
-
-For private inference, manage ephemeral wallets:
-
-```bash
-tcloud wallet generate                    # Create wallet
-tcloud wallet generate -l "research"      # With label
-tcloud wallet list                        # List wallets
-```
-
-The CLI generates random ephemeral keys and stores them in `~/.tcloud/wallets.json` with owner-only permissions. Treat this file as sensitive.
 
 ## Configuration
 
@@ -537,7 +478,7 @@ const tangle = createOpenAI({
 
 const { text } = await generateText({
   model: tangle('meta-llama/llama-4-maverick'),
-  prompt: 'What is decentralized AI?',
+  prompt: 'Explain vector search',
 })
 ```
 
@@ -550,14 +491,12 @@ See the [`examples/`](./examples/) directory — each is a self-contained script
 | 01 | [Quick Start](./examples/01-quick-start.ts) | Minimum viable setup |
 | 02 | [Model Selection](./examples/02-model-selection.ts) | Three ways to pick a model, search, browse |
 | 03 | [Streaming](./examples/03-streaming.ts) | Real-time SSE output, text + chunk modes |
-| 04 | [Private Inference](./examples/04-private-inference.ts) | ShieldedCredits, ephemeral wallets, auto-replenish |
-| 05 | [Operator Routing](./examples/05-operator-routing.ts) | Prefer operator, strategy, region, list operators |
 | 06 | [Cost & Usage](./examples/06-cost-and-usage.ts) | Estimate cost, track tokens, check balance |
 | 07 | [API Keys](./examples/07-api-keys.ts) | Create, list, revoke keys programmatically |
 | 08 | [OpenAI SDK](./examples/08-openai-compat.ts) | Drop-in replacement via baseURL |
 | 09 | [Vercel AI SDK](./examples/09-vercel-ai-sdk.ts) | generateText + streamText with Tangle |
 | 10 | [Spending Limits](./examples/10-spending-limits.ts) | Budget caps, request limits, warning callbacks |
-| 11 | [Inference Strategies](./examples/11-inference-strategies.ts) | Min-exposure + operator rotation patterns |
+| 11 | [Inference Strategies](./examples/11-inference-strategies.ts) | Combine several model answers, or keep the best of N |
 | 12 | [Bridge Sessions](./examples/12-bridge-sessions.ts) | Persistent bridge sessions for harness routing |
 | 13 | [Bridge Chat App](./examples/13-bridge-chat-app.ts) | Multi-turn bridge application |
 | 14 | [Direct cli-bridge](./examples/14-direct-cli-bridge.ts) | Local cli-bridge, no router |
@@ -568,6 +507,10 @@ Run any example:
 ```bash
 TANGLE_API_KEY=sk-tan-... npx tsx examples/01-quick-start.ts
 ```
+
+## Older code kept in this package
+
+Signed crypto payment and operator routing from an earlier product are still in the source. Tangle does not offer paying with crypto today. Use an API key.
 
 ## License
 

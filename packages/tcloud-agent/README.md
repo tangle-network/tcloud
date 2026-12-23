@@ -9,7 +9,7 @@
 
 Most agent libraries either (a) ship a giant framework with opinions baked in (LangChain, Claude Agent SDK), or (b) give you a streaming-chat primitive and leave the loop to you (Vercel AI SDK). `tcloud-agent` is the third thing: a **single tight run-loop** that knows about *iterations*, *verification gates*, and *budget* — and nothing else. You bring the profile, the brief, and the criteria; it handles the loop and the streaming.
 
-It composes the [Tangle TCloud SDK](https://www.npmjs.com/package/@tangle-network/tcloud) and runs over the sandbox-harness `BridgeSession`, so every iteration goes through Tangle routing with full control over operators, models, and policies.
+It composes the [Tangle TCloud SDK](https://www.npmjs.com/package/@tangle-network/tcloud) and runs over the sandbox-harness `BridgeSession`, so every iteration goes through Tangle routing with full control over models and policies.
 
 ---
 
@@ -404,7 +404,7 @@ export default {
         └────────────────────────────────────────┘
 ```
 
-The runner owns the loop, not the runtime. The runtime is an `AgentSessionTransport`: router-mediated sandbox bridge for hosted/operator routing, direct cli-bridge for local shim usage, or the Sandbox SDK for first-class sandbox execution. Want operator rotation? Use [`TCloudClient.rotating()`](https://www.npmjs.com/package/@tangle-network/tcloud) for stateless inference; sandbox sessions intentionally bind to one runtime.
+The runner owns the loop, not the runtime. The runtime is an `AgentSessionTransport`: router-mediated sandbox bridge for hosted routing, direct cli-bridge for local shim usage, or the Sandbox SDK for first-class sandbox execution. Sandbox sessions intentionally bind to one runtime.
 
 ---
 
@@ -428,7 +428,7 @@ The runner owns the loop, not the runtime. The runtime is an `AgentSessionTransp
 ## FAQ
 
 **Q: How does this differ from `@tangle-network/tcloud`?**
-A: TCloud is the SDK — single chat / completion / embedding calls, `.bridge()` for bridge sessions, `.sandbox()` / `TCloudSandbox` for Sandbox SDK access, and `.rotating()` for operator rotation. tcloud-agent adds the *iteration* / *verification* / *budget* loop on top of a sandbox-capable transport.
+A: TCloud is the SDK — single chat / completion / embedding calls, `.bridge()` for bridge sessions, and `.sandbox()` / `TCloudSandbox` for Sandbox SDK access. tcloud-agent adds the *iteration* / *verification* / *budget* loop on top of a sandbox-capable transport.
 
 **Q: What is "the bridge"?**
 A: `TCloudClient.bridge(options)` opens a `BridgeSession`. On a normal TCloud client it routes through the Tangle Router. On `TCloudClient.fromCliBridge(...)` it talks directly to a local cli-bridge and maps `resume` to cli-bridge's `session_id`.
