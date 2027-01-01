@@ -11,7 +11,9 @@ import { describe, it, expect, beforeAll } from 'vitest'
 import { TCloud } from '../src/index'
 
 const API_KEY = process.env.TANGLE_API_KEY ?? process.env.TCLOUD_API_KEY
-const describeLive = process.env.TCLOUD_LIVE_ROUTER_E2E === '1' ? describe : describe.skip
+const enabled = process.env.TCLOUD_LIVE_ROUTER_E2E === '1'
+if (enabled && !API_KEY) throw new Error('TANGLE_API_KEY is required when TCLOUD_LIVE_ROUTER_E2E=1')
+const describeLive = enabled ? describe : describe.skip
 
 describeLive('E2E: blueprint types via router.tangle.tools', () => {
   let client: InstanceType<typeof TCloud>
@@ -159,8 +161,7 @@ describeLive('E2E: blueprint types via router.tangle.tools', () => {
         inputTokens: 1000,
         outputTokens: 500,
       })
-      expect(estimate.total).toBeGreaterThanOrEqual(0)
-      // gpt-4o-mini should have pricing in the catalog
+      expect(estimate.total).toBeGreaterThan(0)
       console.log(`  Cost estimate: $${estimate.total.toFixed(6)} (in: $${estimate.inputCost.toFixed(6)}, out: $${estimate.outputCost.toFixed(6)})`)
     })
 
