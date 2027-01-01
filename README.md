@@ -95,6 +95,14 @@ beelink-gate auto https://github.com/tangle-network/tcloud.git <full-sha> -- bas
 
 The workspace/package manifests own the package manager, runtime requirements and check commands. Build precedes tests and packing. Workflow/docs-only changes use YAML, actionlint, content/link and exact-diff checks. The two tagged publishers and their immutable shared preparation workflow are unchanged; publication still consumes its inspected exact tarball. Local packing does not publish or authorize model requests, live TEE resources or payment operations. The opt-in live proof below retains its separate authorization and cleanup requirements.
 
+## Live tests
+
+`pnpm --dir packages/tcloud test` calls no outside service, also when your shell holds an API key. `test:e2e` holds the live tests, and each group runs only with its own switch. The Router group is billed:
+
+```bash
+TCLOUD_LIVE_ROUTER_E2E=1 TANGLE_API_KEY=sk-tan-... pnpm --dir packages/tcloud test:e2e all-blueprints operator-routing
+```
+
 ## Live TEE E2E
 
 The TEE sandbox path has an opt-in live test because it creates real cloud/operator resources.
