@@ -25,6 +25,17 @@ function streamError(error: NonNullable<ErrorBody['error']>): TCloudError {
   return serverError(status >= 400 && status <= 599 ? status : 502, { error }, 'The model stream failed')
 }
 
+/** Ask every `intervalMs` until there is an answer, or undefined when `timeoutMs` is over. */
+export async function poll<T>(ask: () => Promise<T | undefined>, intervalMs: number, timeoutMs: number): Promise<T | undefined> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const answer = await ask()
+    if (answer !== undefined) return answer
+    await new Promise(done => setTimeout(done, intervalMs))
+  }
+  return undefined
+}
+
 const MAX_SSE_LINE = 1_048_576
 
 /**
@@ -93,7 +104,6 @@ type ServiceContext = Pick<TCloudClient, 'baseURL' | 'platformURL'> & {
   headers: TCloudClient['headers']
   _request: TCloudClient['_request']
   _fetch: TCloudClient['_fetch']
-  _requestRaw: TCloudClient['_requestRaw']
   _requestWithResponse: TCloudClient['_requestWithResponse']
   _requestMultipart: TCloudClient['_requestMultipart']
   _proxiedFetch: TCloudClient['_proxiedFetch']

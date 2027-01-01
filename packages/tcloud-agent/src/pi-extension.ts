@@ -11,7 +11,7 @@
  *    private inference alongside its normal provider.
  *
  * Zero config works immediately (anonymous rate-limited).
- * `tcloud wallet create` + `tcloud credits fund` enables full privacy.
+ * `tcloud wallet generate` + `tcloud credits fund` enables full privacy.
  *
  * The wallet manages two keys:
  * - Funding key: used once to deposit into VAnchor shielded pool
@@ -25,7 +25,6 @@ import { signSpendAuth, generateWallet, type ShieldedWallet } from '@tangle-netw
 import type { Hex } from 'viem'
 import * as fs from 'fs'
 import * as path from 'path'
-import * as crypto from 'crypto'
 import { TangleToolProvider } from './tool-provider'
 
 const TCLOUD_API_URL = process.env.TCLOUD_API_URL || 'https://router.tangle.tools/v1'
@@ -39,18 +38,10 @@ type Level = 'anonymous' | 'authenticated' | 'shielded'
 interface SessionState {
   level: Level
   apiKey: string | null
-  wallet: WalletData | null
+  wallet: ShieldedWallet | null
   totalRequests: number
   operatorsRotated: number
   currentOperator: string | null
-}
-
-interface WalletData {
-  fundingAddress?: string   // real wallet, used for deposits
-  spendingPrivateKey: string // ephemeral, signs x402
-  spendingAddress: string
-  commitment: string
-  salt: string
 }
 
 function ensureDir() {
@@ -61,10 +52,18 @@ function loadConfig(): { apiKey?: string; apiUrl?: string; model?: string } {
   try { return JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf-8')) } catch { return {} }
 }
 
-function loadWallet(): WalletData | null {
+/** The first wallet of the file that `tcloud wallet generate` writes too. */
+function loadWallet(): ShieldedWallet | null {
   try {
-    const wallets = JSON.parse(fs.readFileSync(WALLETS_FILE, 'utf-8'))
-    return wallets[0] || null
+    const [wallet] = JSON.parse(fs.readFileSync(WALLETS_FILE, 'utf-8'))
+    if (!wallet) return null
+    // Before 1.0.2 this extension saved two of the fields under names of its own.
+    return {
+      privateKey: wallet.privateKey ?? wallet.spendingPrivateKey,
+      address: wallet.address ?? wallet.spendingAddress,
+      commitment: wallet.commitment,
+      salt: wallet.salt,
+    }
   } catch { return null }
 }
 
@@ -112,7 +111,7 @@ export default function tcloudExtension(pi: ExtensionAPI) {
       ? `\n\n[tcloud: private mode active, ${s.operatorsRotated} operators rotated, ${s.totalRequests} requests]`
       : s.level === 'authenticated'
         ? `\n\n[tcloud: authenticated mode, ${s.totalRequests} requests]`
-        : '\n\n[tcloud: anonymous mode — run `tcloud wallet create` in terminal for private access]'
+        : '\n\n[tcloud: anonymous mode — run `tcloud wallet generate` in terminal for private access]'
     return { systemPrompt: event.systemPrompt + hint }
   })
 
@@ -131,13 +130,7 @@ export default function tcloudExtension(pi: ExtensionAPI) {
     let nonce = 0n
     client.setSpendAuthSigner(async () => {
       const expiry = BigInt(Math.floor(Date.now() / 1000) + 300)
-      const w: ShieldedWallet = {
-        privateKey: wallet.spendingPrivateKey as Hex,
-        address: wallet.spendingAddress,
-        commitment: wallet.commitment as Hex,
-        salt: wallet.salt as Hex,
-      }
-      return signSpendAuth(w, {
+      return signSpendAuth(wallet, {
         serviceId: 1n,
         jobIndex: 0,
         amount: 1_000_000n,
@@ -193,7 +186,7 @@ export default function tcloudExtension(pi: ExtensionAPI) {
           details: {},
           content: [{ type: 'text' as const, text: JSON.stringify({
             level: session.level,
-            wallet: session.wallet ? { commitment: session.wallet.commitment.slice(0, 20) + '...', address: session.wallet.spendingAddress } : null,
+            wallet: session.wallet ? { commitment: session.wallet.commitment.slice(0, 20) + '...', address: session.wallet.address } : null,
             requests: session.totalRequests,
             operators: session.operatorsRotated,
           }, null, 2) }],
@@ -202,14 +195,8 @@ export default function tcloudExtension(pi: ExtensionAPI) {
 
       if (params.action === 'create') {
         ensureDir()
-        const w = generateWallet()
-        const wallet: WalletData = {
-          spendingPrivateKey: w.privateKey,
-          spendingAddress: w.address,
-          commitment: w.commitment,
-          salt: w.salt,
-        }
-        const existing = loadWallet() ? JSON.parse(fs.readFileSync(WALLETS_FILE, 'utf-8')) : []
+        const wallet = generateWallet()
+        const existing = fs.existsSync(WALLETS_FILE) ? JSON.parse(fs.readFileSync(WALLETS_FILE, 'utf-8')) : []
         existing.push(wallet)
         fs.writeFileSync(WALLETS_FILE, JSON.stringify(existing, null, 2), { mode: 0o600 })
 
@@ -219,7 +206,7 @@ export default function tcloudExtension(pi: ExtensionAPI) {
 
         return {
           details: {},
-          content: [{ type: 'text' as const, text: `Shielded wallet created.\nCommitment: ${w.commitment}\nAddress: ${w.address}\n\nFund it at: ${TCLOUD_API_URL}/privacy-credits` }],
+          content: [{ type: 'text' as const, text: `Shielded wallet created.\nCommitment: ${wallet.commitment}\nAddress: ${wallet.address}\n\nFund it at: ${TCLOUD_API_URL}/privacy-credits` }],
         }
       }
 

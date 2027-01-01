@@ -1,4 +1,4 @@
-import { defineService, eventJson, serverError, serverEvents, TCloudError } from './client-service'
+import { defineService, eventJson, poll, serverError, serverEvents, TCloudError } from './client-service'
 import type {
   ImageEditAttachment,
   ImageEditOptions,
@@ -15,10 +15,11 @@ import type {
   AvatarGenerateResponse,
   AvatarJobStatus,
   JobEvent,
+  PollOptions,
   WatchJobOptions,
 } from './types'
 
-const TERMINAL_JOB_STATUSES: ReadonlySet<string> = new Set(['completed', 'failed', 'cancelled'])
+const UNSUCCESSFUL_JOB_STATUSES: ReadonlySet<string> = new Set(['failed', 'cancelled', 'expired'])
 
 export const mediaMethods = defineService({
   /** Generate images */
@@ -55,7 +56,7 @@ export const mediaMethods = defineService({
     if (options.size) formData.append('size', options.size)
     if (options.quality) formData.append('quality', options.quality)
     if (options.response_format) formData.append('response_format', options.response_format)
-    if (options.mask) formData.append('mask', toEditBlob(options.mask, 'mask.png'), 'mask.png')
+    if (options.mask) formData.append('mask', toEditBlob(options.mask), 'mask.png')
 
     const images = Array.isArray(options.image) ? options.image : [options.image]
     if (images.length === 0) {
@@ -66,8 +67,7 @@ export const mediaMethods = defineService({
     // composition (gpt-image-2). We always send `image[]`; upstream
     // implementations of the OpenAI shape accept both.
     images.forEach((img, idx) => {
-      const blob = toEditBlob(img, `image-${idx + 1}.png`)
-      formData.append('image[]', blob, blobFilename(img, `image-${idx + 1}.png`))
+      formData.append('image[]', toEditBlob(img), blobFilename(img, `image-${idx + 1}.png`))
     })
 
     return this._requestMultipart(`${this.baseURL}/images/edits`, formData)
@@ -75,7 +75,7 @@ export const mediaMethods = defineService({
 
   /** Text-to-speech */
   async speech(options: { model?: string; input: string; voice?: string }): Promise<ArrayBuffer> {
-    const res = await this._requestRaw(`${this.baseURL}/audio/speech`, {
+    const res = await this._requestWithResponse(`${this.baseURL}/audio/speech`, {
       method: 'POST',
       body: JSON.stringify({
         model: options.model || 'tts-1',
@@ -152,20 +152,13 @@ export const mediaMethods = defineService({
 
   /** Poll an avatar job until it reaches a terminal state (completed/failed).
    *  Returns the final job status. Throws on failure. */
-  async pollAvatarJob(jobId: string, options?: { intervalMs?: number; timeoutMs?: number }): Promise<AvatarJobStatus> {
-    const interval = options?.intervalMs ?? 5000
-    const timeout = options?.timeoutMs ?? 300_000
-    const deadline = Date.now() + timeout
+  async pollAvatarJob(jobId: string, options?: PollOptions): Promise<AvatarJobStatus> {
+    return finishedJob(`Avatar job ${jobId}`, () => this.avatarJobStatus(jobId), options)
+  },
 
-    while (Date.now() < deadline) {
-      const job = await this.avatarJobStatus(jobId)
-      if (job.status === 'completed') return job
-      if (job.status === 'failed') {
-        throw new TCloudError(500, job.error || `Avatar job ${jobId} failed`)
-      }
-      await new Promise(r => setTimeout(r, interval))
-    }
-    throw new TCloudError(408, `Avatar job ${jobId} timed out after ${timeout}ms`)
+  /** Poll a video until it is done. Returns the final status. Throws on failure. */
+  async pollVideoJob(id: string, options?: PollOptions): Promise<VideoResponse> {
+    return finishedJob(`Video job ${id}`, () => this.videoStatus(id), options)
   },
 
   /**
@@ -218,7 +211,7 @@ export const mediaMethods = defineService({
           console.error('watchJob onEvent callback error:', cbErr)
         }
 
-        if (TERMINAL_JOB_STATUSES.has(event.status)) return event
+        if (event.status === 'completed' || UNSUCCESSFUL_JOB_STATUSES.has(event.status)) return event
       }
       throw new TCloudError(502, `SSE stream ended without terminal event for job ${jobId}`)
     } catch (err: any) {
@@ -232,12 +225,27 @@ export const mediaMethods = defineService({
   },
 })
 
+async function finishedJob<T extends { status: string; error?: string }>(
+  label: string,
+  read: () => Promise<T>,
+  { intervalMs = 5000, timeoutMs = 300_000 }: PollOptions = {},
+): Promise<T> {
+  const finished = await poll(async () => {
+    const job = await read()
+    if (job.status === 'completed') return job
+    if (UNSUCCESSFUL_JOB_STATUSES.has(job.status)) throw new TCloudError(500, job.error || `${label} ${job.status}`)
+    return undefined
+  }, intervalMs, timeoutMs)
+  if (!finished) throw new TCloudError(408, `${label} timed out after ${timeoutMs}ms`)
+  return finished
+}
+
 /**
  * Normalize the polymorphic `ImageEditAttachment` to a `Blob` for
  * multipart FormData submission. Base64 inputs are decoded; raw
  * ArrayBuffers are wrapped with a sensible default media type (PNG).
  */
-function toEditBlob(input: ImageEditAttachment, defaultFilename: string): Blob {
+function toEditBlob(input: ImageEditAttachment): Blob {
   if (input instanceof Blob) return input
   if (input instanceof ArrayBuffer) return new Blob([input], { type: 'image/png' })
   // {data: base64, mediaType, filename?}
@@ -249,7 +257,6 @@ function toEditBlob(input: ImageEditAttachment, defaultFilename: string): Blob {
   const copy = new Uint8Array(binary.byteLength)
   copy.set(binary)
   return new Blob([copy.buffer], { type: input.mediaType || 'image/png' })
-  void defaultFilename // referenced by blobFilename
 }
 
 /** Extract a stable filename for the upload (multipart needs one;

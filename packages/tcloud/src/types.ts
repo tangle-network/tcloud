@@ -642,6 +642,7 @@ export interface Operator {
 
 export interface CreditBalance {
   balance: number
+  /** @deprecated The account service no longer sends these. Use `client.transactions()`. */
   transactions: {
     id: string
     amount: number
@@ -649,6 +650,15 @@ export interface CreditBalance {
     description: string
     createdAt: string
   }[]
+}
+
+export interface Transaction {
+  id: string
+  amount: number
+  type: string
+  product: string | null
+  description: string | null
+  createdAt: string
 }
 
 // ── API Key Types ──
@@ -714,6 +724,14 @@ export interface JobEvent {
   result?: Record<string, unknown>
   error?: string
   timestamp: number
+}
+
+/** Options for pollAvatarJob() and pollVideoJob() */
+export interface PollOptions {
+  /** Time between two questions in ms (default: 5 seconds) */
+  intervalMs?: number
+  /** Give up after this time in ms (default: 5 minutes) */
+  timeoutMs?: number
 }
 
 /** Options for watchJob() */

@@ -7,11 +7,7 @@
  */
 
 import type { TCloudClient } from '@tangle-network/tcloud'
-import type {
-  ChatMessage,
-  VideoResponse,
-  AvatarJobStatus,
-} from '@tangle-network/tcloud'
+import type { ChatMessage } from '@tangle-network/tcloud'
 
 // ── Public types ──
 
@@ -146,21 +142,9 @@ const videoCapability: CapabilityHandler = {
     if (job.status === 'completed' || job.url) {
       return { type: 'video', data: { url: job.url, id: job.id, status: job.status } }
     }
-    // Poll until terminal state
-    const result = await pollVideo(client, job.id)
+    const result = await client.pollVideoJob(job.id)
     return { type: 'video', data: { url: result.url, id: result.id, status: result.status } }
   },
-}
-
-async function pollVideo(client: TCloudClient, id: string, timeoutMs = 300_000): Promise<VideoResponse> {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    const status = await client.videoStatus(id)
-    if (status.status === 'completed') return status
-    if (status.status === 'failed') throw new Error(status.error || `Video job ${id} failed`)
-    await new Promise(r => setTimeout(r, 5000))
-  }
-  throw new Error(`Video job ${id} timed out after ${timeoutMs}ms`)
 }
 
 const avatarCapability: CapabilityHandler = {
@@ -182,20 +166,9 @@ const avatarCapability: CapabilityHandler = {
     if (job.status === 'completed' && job.result) {
       return { type: 'avatar', data: { video_url: job.result.video_url, duration: job.result.duration_seconds, format: job.result.format } }
     }
-    const result = await pollAvatar(client, job.job_id)
+    const result = await client.pollAvatarJob(job.job_id)
     return { type: 'avatar', data: { video_url: result.result!.video_url, duration: result.result!.duration_seconds, format: result.result!.format } }
   },
-}
-
-async function pollAvatar(client: TCloudClient, jobId: string, timeoutMs = 300_000): Promise<AvatarJobStatus> {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    const status = await client.avatarJobStatus(jobId)
-    if (status.status === 'completed') return status
-    if (status.status === 'failed') throw new Error(status.error || `Avatar job ${jobId} failed`)
-    await new Promise(r => setTimeout(r, 5000))
-  }
-  throw new Error(`Avatar job ${jobId} timed out after ${timeoutMs}ms`)
 }
 
 const rerankCapability: CapabilityHandler = {

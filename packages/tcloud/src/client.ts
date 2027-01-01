@@ -16,6 +16,7 @@ import type {
   Model,
   Operator,
   CreditBalance,
+  Transaction,
   SpendAuth,
   EmbeddingOptions,
   EmbeddingResponse,
@@ -149,6 +150,24 @@ function sanitizeProviderOptions(providerOptions: Record<string, unknown> | unde
     }
   }
   return providerOptions
+}
+
+function singleMessage(message: string, modelOrOptions?: string | Partial<ChatOptions>): ChatOptions {
+  return {
+    messages: [{ role: 'user', content: message }],
+    ...(typeof modelOrOptions === 'string' ? { model: modelOrOptions } : modelOrOptions),
+  }
+}
+
+function completionText(completion: ChatCompletion): string {
+  return completion.choices[0]?.message?.content || ''
+}
+
+async function* textChunks(chunks: AsyncIterable<ChatCompletionChunk>): AsyncGenerator<string> {
+  for await (const chunk of chunks) {
+    const content = chunk.choices?.[0]?.delta?.content
+    if (content) yield content
+  }
 }
 
 type ServiceMethods = typeof keyMethods & typeof mediaMethods & typeof decisionMethods & typeof searchMethods
@@ -485,15 +504,14 @@ export class TCloudClient {
    */
   private async _doFetch(url: string, init: RequestInit, streaming: boolean): Promise<Response> {
     const retry = this.retryConfig
-    const maxAttempts = retry ? retry.maxRetries + 1 : 1
 
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    for (let attempt = 0; ; attempt++) {
       init.signal?.throwIfAborted()
+      const mayRetry = retry !== null && attempt < retry.maxRetries
       const controller = new AbortController()
-      let timer: ReturnType<typeof setTimeout> | undefined
-      if (this.timeoutMs > 0 && !streaming) {
-        timer = setTimeout(() => controller.abort(), this.timeoutMs)
-      }
+      const timer = this.timeoutMs > 0 && !streaming
+        ? setTimeout(() => controller.abort(), this.timeoutMs)
+        : undefined
 
       try {
         const res = await this._proxiedFetch(url, {
@@ -504,44 +522,26 @@ export class TCloudClient {
         }, streaming)
 
         if (res.ok) return res
-
-        // Check if retryable
-        if (retry && attempt < retry.maxRetries && retry.retryableStatuses.includes(res.status)) {
-          const backoff = Math.min(
-            retry.initialBackoffMs * Math.pow(retry.multiplier, attempt),
-            retry.maxBackoffMs,
-          )
-          const jitter = backoff * 0.5 * Math.random()
-          await res.body?.cancel().catch(() => {})
-          await retryDelay(backoff + jitter, init.signal)
-          continue
+        if (!mayRetry || !retry.retryableStatuses.includes(res.status)) {
+          throw serverError(res.status, await res.json().catch(() => null), res.statusText)
         }
-
-        // Not retryable or exhausted retries
-        throw serverError(res.status, await res.json().catch(() => null), res.statusText)
+        await res.body?.cancel().catch(() => {})
       } catch (e: any) {
         // Caller cancellation is not a timeout and must never start another attempt.
         init.signal?.throwIfAborted()
         if (e instanceof TCloudError) throw e
-        // Timeout and network errors are retryable
-        if (retry && attempt < retry.maxRetries) {
-          const backoff = Math.min(
-            retry.initialBackoffMs * Math.pow(retry.multiplier, attempt),
-            retry.maxBackoffMs,
-          )
-          await retryDelay(backoff, init.signal)
-          continue
+        if (!mayRetry) {
+          throw e?.name === 'AbortError'
+            ? new TCloudError(408, `Request timed out after ${this.timeoutMs}ms`)
+            : new TCloudError(0, e?.message || 'Network error')
         }
-        if (e?.name === 'AbortError') {
-          throw new TCloudError(408, `Request timed out after ${this.timeoutMs}ms`)
-        }
-        throw new TCloudError(0, e?.message || 'Network error')
       } finally {
-        if (timer !== undefined) clearTimeout(timer)
+        clearTimeout(timer)
       }
+
+      const backoff = Math.min(retry!.initialBackoffMs * Math.pow(retry!.multiplier, attempt), retry!.maxBackoffMs)
+      await retryDelay(backoff * (1 + 0.5 * Math.random()), init.signal)
     }
-    // Should never reach here, but satisfy TypeScript
-    throw new TCloudError(0, 'Retry loop exhausted')
   }
 
   /**
@@ -561,11 +561,8 @@ export class TCloudClient {
    * Shared request helper for billable JSON API calls.
    * Enforces: checkLimits → fetch with retry/timeout → error parsing → requestCount.
    */
-  private async _request<T>(url: string, init: RequestInit & { method?: string } = {}): Promise<T> {
-    this.checkLimits()
-    const res = await this._doFetch(url, { headers: this.headers, ...init }, false)
-    this._requestCount++
-    return res.json()
+  private async _request<T>(url: string, init: RequestInit = {}): Promise<T> {
+    return (await this._requestWithResponse(url, init)).json()
   }
 
   /**
@@ -575,16 +572,6 @@ export class TCloudClient {
   private async _fetch<T>(url: string, init: RequestInit & { method?: string } = {}): Promise<T> {
     const res = await this._doFetch(url, { headers: this.headers, ...init }, false)
     return res.json()
-  }
-
-  /**
-   * Shared request helper for billable calls that return non-JSON (e.g. ArrayBuffer).
-   */
-  private async _requestRaw(url: string, init: RequestInit & { method?: string } = {}): Promise<Response> {
-    this.checkLimits()
-    const res = await this._doFetch(url, { headers: this.headers, ...init }, false)
-    this._requestCount++
-    return res
   }
 
   /**
@@ -786,39 +773,17 @@ export class TCloudClient {
 
   /** Convenience: send a single message and get the text response */
   async ask(message: string, modelOrOptions?: string | Partial<ChatOptions>): Promise<string> {
-    const options = typeof modelOrOptions === 'string'
-      ? { model: modelOrOptions }
-      : modelOrOptions
-    const completion = await this.chat({
-      messages: [{ role: 'user', content: message }],
-      ...options,
-    })
-    return completion.choices[0]?.message?.content || ''
+    return completionText(await this.askFull(message, modelOrOptions))
   }
 
   /** Convenience: send a single message and get the full completion (with usage) */
   async askFull(message: string, modelOrOptions?: string | Partial<ChatOptions>): Promise<ChatCompletion> {
-    const options = typeof modelOrOptions === 'string'
-      ? { model: modelOrOptions }
-      : modelOrOptions
-    return this.chat({
-      messages: [{ role: 'user', content: message }],
-      ...options,
-    })
+    return this.chat(singleMessage(message, modelOrOptions))
   }
 
   /** Convenience: stream a single message and yield text chunks */
-  async *askStream(message: string, modelOrOptions?: string | Partial<ChatOptions>): AsyncGenerator<string> {
-    const options = typeof modelOrOptions === 'string'
-      ? { model: modelOrOptions }
-      : modelOrOptions
-    for await (const chunk of this.chatStream({
-      messages: [{ role: 'user', content: message }],
-      ...options,
-    })) {
-      const content = chunk.choices[0]?.delta?.content
-      if (content) yield content
-    }
+  askStream(message: string, modelOrOptions?: string | Partial<ChatOptions>): AsyncGenerator<string> {
+    return textChunks(this.chatStream(singleMessage(message, modelOrOptions)))
   }
 
   /** List available models */
@@ -829,8 +794,7 @@ export class TCloudClient {
 
   /** List active operators */
   async operators(): Promise<{ operators: Operator[]; stats: any }> {
-    const apiRoot = this.baseURL.replace(/\/v1$/, '')
-    return this._fetch(`${apiRoot}/api/operators`)
+    return this._fetch(`${this._apiRoot}/api/operators`)
   }
 
   // ── Billing (via id.tangle.tools) ──
@@ -850,10 +814,10 @@ export class TCloudClient {
     return data
   }
 
-  /** Get transaction history */
-  async transactions(limit = 50): Promise<{ id: string; amount: number; type: string; product: string | null; description: string | null; createdAt: string }[]> {
-    const { data } = await this._fetch<{ data: { id: string; amount: number; type: string; product: string | null; description: string | null; createdAt: string }[] }>(`${this.platformURL}/v1/billing/transactions?limit=${limit}`)
-    return data
+  /** Get transaction history, newest first */
+  async transactions(limit = 50): Promise<Transaction[]> {
+    const { data } = await this._fetch<{ data: { items: Transaction[] } }>(`${this.platformURL}/v1/billing/transactions?limit=${limit}`)
+    return data.items
   }
 
   /** Generate embeddings */
@@ -1097,28 +1061,17 @@ export class BridgeSession {
 
   /** One-shot: send a string, get the assistant text. */
   async ask(message: string, extra?: Omit<Partial<ChatOptions>, 'bridge' | 'messages'>): Promise<string> {
-    const completion = await this.chat({
-      messages: [{ role: 'user', content: message }],
-      ...extra,
-    })
-    return completion.choices[0]?.message?.content || ''
+    return completionText(await this.chat(singleMessage(message, extra)))
   }
 
   /** One-shot: send a string, stream text deltas. */
-  async *stream(message: string, extra?: Omit<Partial<ChatOptions>, 'bridge' | 'messages'>): AsyncGenerator<string> {
-    for await (const chunk of this.chatStream({
-      messages: [{ role: 'user', content: message }],
-      ...extra,
-    })) {
-      const content = chunk.choices?.[0]?.delta?.content
-      if (content) yield content
-    }
+  stream(message: string, extra?: Omit<Partial<ChatOptions>, 'bridge' | 'messages'>): AsyncGenerator<string> {
+    return textChunks(this.chatStream(singleMessage(message, extra)))
   }
 
   /** Turn-based: send full message history, get assistant text. */
   async turn(messages: ChatMessage[], extra?: Omit<Partial<ChatOptions>, 'bridge' | 'messages'>): Promise<string> {
-    const completion = await this.chat({ messages, ...extra })
-    return completion.choices[0]?.message?.content || ''
+    return completionText(await this.chat({ messages, ...extra }))
   }
 
   /** Clone with a new resume id — same harness, different logical conversation. */

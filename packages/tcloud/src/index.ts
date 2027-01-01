@@ -169,6 +169,7 @@ export type {
   Model,
   Operator,
   CreditBalance,
+  Transaction,
   SpendAuth,
   RoutingConfig,
   ShieldedConfig,
@@ -203,6 +204,7 @@ export type {
   AvatarResult,
   AvatarJobStatus,
   JobEvent,
+  PollOptions,
   WatchJobOptions,
   CreateKeyOptions,
   CreatedKey,
@@ -234,33 +236,7 @@ export {
   type KeyScopeInfo,
   type ModelWithinAllowListResolution,
 } from './decisions'
-export {
-  assertAttestation,
-  createNitroHardwareVerifier,
-  createSevSnpHardwareVerifier,
-  createTdxHardwareVerifier,
-  normalizeTeeType,
-  parseAttestation,
-  parseNitroAttestationDocument,
-  parseSevSnpReport,
-  toHex,
-  verifyAttestation,
-  verifyAttestationAsync,
-} from '@tangle-network/tcloud-attestation'
-export type {
-  AsyncAttestationPolicy,
-  AsyncHardwareVerifier,
-  AttestationPolicy,
-  AttestationVerificationResult,
-  HardwareVerifier,
-  HardwareVerifierResult,
-  NitroAttestationDocument,
-  NitroVerifierOptions,
-  ParsedAttestation,
-  SevSnpReport,
-  SevSnpVerifierOptions,
-  TeeType,
-} from '@tangle-network/tcloud-attestation'
+export * from './attestation'
 
 // Agent profile types, from their owner @tangle-network/agent-interface
 export type {
