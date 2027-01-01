@@ -17,6 +17,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import * as readline from 'readline'
 import { spawn } from 'child_process'
+import { Writable } from 'stream'
 
 const CONFIG_DIR = path.join(process.env.HOME || '~', '.tcloud')
 const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json')
@@ -236,9 +237,28 @@ auth.command('logout').description('Remove stored credentials').action(() => {
   console.log(`  ✓ Logged out. Config kept at ${CONFIG_FILE}.`)
 })
 
-auth.command('set-key').description('Set API key directly').argument('<key>').action((key) => {
-  const c = loadConfig(); c.apiKey = key; saveConfig(c); console.log('  ✓ API key saved.')
-})
+/** One line from a person, which the terminal does not show, or from a pipe. Empty when they stop or nothing comes. */
+function readKey(): Promise<string> {
+  const { stdin, stderr } = process
+  const silent = new Writable({ write: (_chunk, _encoding, done) => done() })
+  const rl = readline.createInterface({ input: stdin, output: silent, terminal: stdin.isTTY, historySize: 0 })
+  // After the line above: from there on the terminal no longer shows what is typed.
+  if (stdin.isTTY) stderr.write('  Paste your API key (it stays hidden), then press Enter: ')
+  return new Promise((resolve) => {
+    rl.once('line', (line) => { resolve(line); rl.close() })
+    rl.once('close', () => { if (stdin.isTTY) stderr.write('\n'); resolve('') })
+  })
+}
+
+auth.command('set-key').description('Save an API key. Without one it asks, and the key stays out of your shell history')
+  .argument('[key]').action(async (given?: string) => {
+    const key = (given ?? await readKey()).trim()
+    if (!key) {
+      console.error('  ✗ No key given. Nothing was changed.')
+      process.exit(1)
+    }
+    const c = loadConfig(); c.apiKey = key; saveConfig(c); console.log('  ✓ API key saved.')
+  })
 
 auth.command('status').description('Show auth status').action(() => {
   const c = loadConfig()
