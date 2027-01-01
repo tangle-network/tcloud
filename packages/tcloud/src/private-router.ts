@@ -97,22 +97,11 @@ export class PrivateRouter {
       return null
     }
 
+    const op = this.choose(eligible)
     this.totalRequests++
-
-    switch (this.config.strategy) {
-      case 'round-robin':
-        return this.roundRobin(eligible)
-      case 'random':
-        return this.random(eligible)
-      case 'geo-distributed':
-        return this.geoDistributed(eligible)
-      case 'min-exposure':
-        return this.minExposure(eligible)
-      case 'latency-aware':
-        return this.latencyAware(eligible)
-      default:
-        return this.roundRobin(eligible)
-    }
+    this.currentIndex++
+    this.recordUsage(op)
+    return op
   }
 
   /** Should we summarize context before this request? (operator is changing) */
@@ -138,83 +127,46 @@ export class PrivateRouter {
   }
 
   // ─── Strategies ────────────────────────────────────────────
+  // They only choose. selectOperator() records the use, so a look ahead changes nothing.
 
-  private roundRobin(eligible: OperatorInfo[]): OperatorInfo {
-    const op = eligible[this.currentIndex % eligible.length]
-    this.currentIndex++
-    this.recordUsage(op)
-    return op
+  private choose(eligible: OperatorInfo[]): OperatorInfo {
+    switch (this.config.strategy) {
+      case 'random': return eligible[Math.floor(secureRandom() * eligible.length)]
+      case 'geo-distributed': {
+        const regional = this.leastUsedRegion(eligible)
+        return regional[Math.floor(secureRandom() * regional.length)]
+      }
+      case 'min-exposure': return this.leastExposed(eligible)
+      case 'latency-aware': return this.latencyAware(eligible)
+      default: return eligible[this.currentIndex % eligible.length]
+    }
   }
 
-  private random(eligible: OperatorInfo[]): OperatorInfo {
-    const idx = Math.floor(secureRandom() * eligible.length)
-    const op = eligible[idx]
-    this.recordUsage(op)
-    return op
+  private requestsTo(op: OperatorInfo): number {
+    return this.usage.get(op.slug)?.requestCount || 0
   }
 
-  private geoDistributed(eligible: OperatorInfo[]): OperatorInfo {
-    // Group by region, pick from least-used region
+  private leastUsedRegion(eligible: OperatorInfo[]): OperatorInfo[] {
     const regionUsage = new Map<string, number>()
     for (const op of eligible) {
-      const usage = this.usage.get(op.slug)?.requestCount || 0
-      const current = regionUsage.get(op.region) || 0
-      regionUsage.set(op.region, current + usage)
+      regionUsage.set(op.region, (regionUsage.get(op.region) || 0) + this.requestsTo(op))
     }
-    const sortedRegions = [...regionUsage.entries()].sort((a, b) => a[1] - b[1])
-    const targetRegion = sortedRegions[0]?.[0]
-    const regionOps = eligible.filter((o) => o.region === targetRegion)
-    const op = regionOps[Math.floor(secureRandom() * regionOps.length)] || eligible[0]
-    this.recordUsage(op)
-    return op
+    const [[target]] = [...regionUsage].sort((a, b) => a[1] - b[1])
+    return eligible.filter((o) => o.region === target)
   }
 
-  private minExposure(eligible: OperatorInfo[]): OperatorInfo {
-    // Proactively rotate: prefer operators other than lastUsed when available.
-    // Only fall back to lastUsed when no others remain, or force-switch at max.
-    const lastUsed = this.getLastUsedOperator()
-    if (lastUsed) {
-      const lastUsage = this.usage.get(lastUsed.slug)
-      const others = eligible.filter((o) => o.slug !== lastUsed.slug)
-
-      // If lastUsed has been used at all and others exist, rotate to least-used other
-      if (others.length > 0 && lastUsage && lastUsage.requestCount > 0) {
-        const sorted = others.sort(
-          (a, b) => (this.usage.get(a.slug)?.requestCount || 0) - (this.usage.get(b.slug)?.requestCount || 0)
-        )
-        const op = sorted[0]
-        this.recordUsage(op)
-        return op
-      }
-    }
-    // No lastUsed or no others available — pick the least-used overall
-    const sorted = [...eligible].sort(
-      (a, b) => (this.usage.get(a.slug)?.requestCount || 0) - (this.usage.get(b.slug)?.requestCount || 0)
-    )
-    const op = sorted[0]
-    this.recordUsage(op)
-    return op
+  /** The least-used operator other than the last one. The last one only when there is no other. */
+  private leastExposed(eligible: OperatorInfo[]): OperatorInfo {
+    const last = this.getLastUsedOperator()
+    const others = eligible.filter((o) => o.slug !== last?.slug)
+    return (others.length > 0 ? others : [...eligible]).sort((a, b) => this.requestsTo(a) - this.requestsTo(b))[0]
   }
 
   private latencyAware(eligible: OperatorInfo[]): OperatorInfo {
     // Weighted random: lower latency = higher probability, but still rotate
-    const weights = eligible.map((o) => {
-      const latencyWeight = 1 / Math.max(o.avgLatencyMs, 10)
-      const usagePenalty = (this.usage.get(o.slug)?.requestCount || 0) * 0.1
-      return Math.max(latencyWeight - usagePenalty, 0.01)
-    })
-    const totalWeight = weights.reduce((s, w) => s + w, 0)
-    let r = secureRandom() * totalWeight
-    for (let i = 0; i < eligible.length; i++) {
-      r -= weights[i]
-      if (r <= 0) {
-        this.recordUsage(eligible[i])
-        return eligible[i]
-      }
-    }
-    const op = eligible[eligible.length - 1]
-    this.recordUsage(op)
-    return op
+    const weights = eligible.map((o) => Math.max(1 / Math.max(o.avgLatencyMs, 10) - this.requestsTo(o) * 0.1, 0.01))
+    let r = secureRandom() * weights.reduce((s, w) => s + w, 0)
+    return eligible.find((_, i) => (r -= weights[i]) <= 0) ?? eligible[eligible.length - 1]
   }
 
   // ─── Helpers ───────────────────────────────────────────────
@@ -235,68 +187,21 @@ export class PrivateRouter {
   }
 
   private getLastUsedOperator(): OperatorInfo | null {
-    let latest: OperatorUsage | null = null
-    for (const u of this.usage.values()) {
-      if (!latest || u.lastUsedAt > latest.lastUsedAt) latest = u
-    }
-    if (!latest) return null
-    return this.operators.find((o) => o.slug === latest!.slug) || null
+    return this.operators.find((o) => o.slug === this._lastSelectedSlug) || null
   }
 
+  /** The operator the next request may go to. The random strategies name another one than the last whenever they could pick it. */
   private peekNextOperator(model: string): OperatorInfo | null {
-    // Simulate the next selection without recording usage.
-    // For non-deterministic strategies, we check whether the next call
-    // *could* return a different operator than the last one used.
     const eligible = this.operators.filter((o) => o.models.includes(model))
-    if (eligible.length === 0) return null
-    if (eligible.length < this.config.minOperators) return null
-
-    const last = this.getLastUsedOperator()
-
+    if (eligible.length === 0 || eligible.length < this.config.minOperators) return null
     switch (this.config.strategy) {
-      case 'round-robin':
-        return eligible[this.currentIndex % eligible.length]
-
-      case 'min-exposure': {
-        // Simulates proactive rotation logic
-        if (last) {
-          const lastUsage = this.usage.get(last.slug)
-          const others = eligible.filter((o) => o.slug !== last.slug)
-          if (others.length > 0 && lastUsage && lastUsage.requestCount > 0) {
-            const sorted = others.sort(
-              (a, b) => (this.usage.get(a.slug)?.requestCount || 0) - (this.usage.get(b.slug)?.requestCount || 0)
-            )
-            return sorted[0]
-          }
-        }
-        const sorted = [...eligible].sort(
-          (a, b) => (this.usage.get(a.slug)?.requestCount || 0) - (this.usage.get(b.slug)?.requestCount || 0)
-        )
-        return sorted[0]
-      }
-
-      case 'geo-distributed': {
-        const regionUsage = new Map<string, number>()
-        for (const op of eligible) {
-          const usage = this.usage.get(op.slug)?.requestCount || 0
-          const current = regionUsage.get(op.region) || 0
-          regionUsage.set(op.region, current + usage)
-        }
-        const sortedRegions = [...regionUsage.entries()].sort((a, b) => a[1] - b[1])
-        const targetRegion = sortedRegions[0]?.[0]
-        const regionOps = eligible.filter((o) => o.region === targetRegion)
-        return regionOps[0] || eligible[0]
-      }
-
+      case 'geo-distributed': return this.leastUsedRegion(eligible)[0]
       case 'random':
-      case 'latency-aware':
-      default:
-        // Non-deterministic: if multiple eligible operators exist and one differs
-        // from last, a switch is possible. Return a different operator if available.
-        if (last && eligible.length > 1) {
-          return eligible.find((o) => o.slug !== last.slug) || eligible[0]
-        }
-        return eligible[0]
+      case 'latency-aware': {
+        const last = this.getLastUsedOperator()
+        return eligible.find((o) => o.slug !== last?.slug) ?? eligible[0]
+      }
+      default: return this.choose(eligible)
     }
   }
 }

@@ -328,8 +328,9 @@ const anthropic = await client.searchModels('anthropic')
 
 // Check credit balance
 const credits = await client.credits() // returns CreditBalance
-// CreditBalance: { balance: number, transactions: [{ id, amount, type, description, createdAt }] }
+// CreditBalance: { balance: number }
 console.log(`Balance: $${credits.balance}`)
+const latest = await client.transactions(5) // returns Transaction[], newest first
 ```
 
 ### API Key Management

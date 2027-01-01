@@ -4,6 +4,12 @@
 
 - A streamed answer that fails or is cut off now throws a `TCloudError`. Before, `chatStream`, `askStream` and bridge sessions returned normally when the server sent an error event or the stream just ended, and a half answer looked like a whole one. `[DONE]` or a `finish_reason` other than `error` or `timeout` marks the end of a whole answer.
 - Leaving the loop early closes the connection.
+- `tcloud keys create` and `tcloud keys list` work. They asked an address that only a signed-in browser may use and were refused every time. They now use the account service, as `client.createKey()` and `client.keys()` do: a new key belongs to the key you are logged in with, and the list shows only such keys.
+- Every `tcloud` command that fails now ends with exit code 1. `chat`, `models`, `operators`, `credits` and `keys` printed an error and ended with 0.
+- `tcloud credits balance` shows the latest transactions instead of crashing. `client.transactions()` returns the list its type promised. It returned an object with the list inside.
+- `tcloud login` survives a lost connection while it waits for the browser. `tcloud whoami` says "unknown" for a plan or balance the server could not read, not "free" and $0.
+- `tcloud decide --choice action=refund,replacement` sends the options as the README shows it, and `--choice` can be given several times.
+- `client.pollVideoJob()` waits for a video as `client.pollAvatarJob()` does for an avatar. Both stop at once when a job was cancelled or has expired.
 - `tcloud auth set-key` asks for the key when you give none. `tcloud whoami` and `tcloud auth whoami` show the same details.
 
 ## 1.0.4

@@ -96,25 +96,7 @@ const TOOLS: ToolDef[] = [
   },
 ]
 
-interface SearchArgs {
-  query?: unknown
-  provider?: unknown
-  maxResults?: unknown
-  recency?: unknown
-  includeDomains?: unknown
-  excludeDomains?: unknown
-}
-
-interface ResearchArgs {
-  query?: unknown
-  provider?: unknown
-  effort?: unknown
-  maxResults?: unknown
-  searchRecency?: unknown
-  includeDomains?: unknown
-  excludeDomains?: unknown
-  outputSchema?: unknown
-}
+type ToolArgs = Record<string, unknown>
 
 interface JsonRpcRequest {
   id?: unknown
@@ -156,6 +138,26 @@ function optionalDomains(value: unknown): string[] | undefined {
   return domains.length ? domains : undefined
 }
 
+function requireQuery(args: ToolArgs, tool: string): string {
+  const query = String(args.query ?? '').trim()
+  if (!query) throw new InvalidParams(`${tool} requires a non-empty "query"`)
+  return query
+}
+
+/** The limits on sources that both tools take. */
+function sourceLimits(args: ToolArgs) {
+  return {
+    maxResults: optionalMaxResults(args.maxResults),
+    includeDomains: optionalDomains(args.includeDomains),
+    excludeDomains: optionalDomains(args.excludeDomains),
+  }
+}
+
+/** Only the options that were given, so the Router's defaults apply to the rest. */
+function given<T extends object>(options: T): Partial<T> {
+  return Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined)) as Partial<T>
+}
+
 /**
  * Run the MCP stdio server against an authenticated TCloud client. Resolves when input closes.
  * Handles `initialize`, `tools/list`, `tools/call` (+ ignores notifications, which carry no id).
@@ -176,9 +178,6 @@ export async function runMcpServer(client: TCloud, opts: McpServerOptions = {}):
   const ok = (id: unknown, result: unknown): void => send({ jsonrpc: '2.0', id, result })
   const fail = (id: unknown, code: number, message: string): void =>
     send({ jsonrpc: '2.0', id, error: { code, message } })
-  /** Tool execution failed — per MCP spec, surface it as tool content, not a protocol error. */
-  const toolError = (id: unknown, message: string): void =>
-    ok(id, { content: [{ type: 'text', text: message }], isError: true })
 
   process.stderr.write('tcloud mcp: web_search + deep_research server ready (stdio)\n')
 
@@ -197,10 +196,11 @@ export async function runMcpServer(client: TCloud, opts: McpServerOptions = {}):
         ok(id, { tools: TOOLS })
       } else if (method === 'tools/call') {
         const name = params?.name as string | undefined
+        const args = (params?.arguments ?? {}) as ToolArgs
         if (name === 'web_search') {
-          await handleWebSearch(id, (params?.arguments ?? {}) as SearchArgs)
+          await callTool(id, () => webSearch(args))
         } else if (name === 'deep_research') {
-          await handleDeepResearch(id, (params?.arguments ?? {}) as ResearchArgs)
+          await callTool(id, () => deepResearch(args))
         } else {
           fail(id, -32602, `unknown tool: ${String(name)}`)
         }
@@ -217,69 +217,49 @@ export async function runMcpServer(client: TCloud, opts: McpServerOptions = {}):
     }
   }
 
-  async function handleWebSearch(id: unknown, args: SearchArgs): Promise<void> {
-    const query = String(args.query ?? '').trim()
-    if (!query) {
-      fail(id, -32602, 'web_search requires a non-empty "query"')
-      return
-    }
-    const provider = requireEnum(args.provider, SEARCH_PROVIDERS, 'provider')
-    const searchRecency = requireEnum(args.recency, RECENCY_WINDOWS, 'recency')
-    const maxResults = optionalMaxResults(args.maxResults)
-    const includeDomains = optionalDomains(args.includeDomains)
-    const excludeDomains = optionalDomains(args.excludeDomains)
+  /** Wrong arguments are a protocol error. A tool that fails says so in its content, per the MCP spec. */
+  async function callTool(id: unknown, run: () => Promise<string>): Promise<void> {
     try {
-      const resp = await client.search({
-        query,
-        ...(provider ? { provider } : {}),
-        ...(maxResults != null ? { maxResults } : {}),
-        ...(searchRecency ? { searchRecency } : {}),
-        ...(includeDomains ? { includeDomains } : {}),
-        ...(excludeDomains ? { excludeDomains } : {}),
-      })
-      const hits = resp.data ?? []
-      const text = hits.length
-        ? hits
-            .map((h, i) => `${i + 1}. ${h.title}\n   ${h.url}${h.snippet ? `\n   ${h.snippet}` : ''}`)
-            .join('\n\n')
-        : `No results for "${resp.query ?? query}".`
-      ok(id, { content: [{ type: 'text', text }] })
+      ok(id, { content: [{ type: 'text', text: await run() }] })
     } catch (e) {
-      toolError(id, e instanceof Error ? e.message : String(e))
+      if (e instanceof InvalidParams) throw e
+      ok(id, { content: [{ type: 'text', text: e instanceof Error ? e.message : String(e) }], isError: true })
     }
   }
 
-  async function handleDeepResearch(id: unknown, args: ResearchArgs): Promise<void> {
-    const query = String(args.query ?? '').trim()
-    if (!query) {
-      fail(id, -32602, 'deep_research requires a non-empty "query"')
-      return
-    }
-    const provider = requireEnum(args.provider, RESEARCH_PROVIDERS, 'provider')
-    const searchRecency = requireEnum(args.searchRecency, RECENCY_WINDOWS, 'searchRecency')
-    const maxResults = optionalMaxResults(args.maxResults)
-    const includeDomains = optionalDomains(args.includeDomains)
-    const excludeDomains = optionalDomains(args.excludeDomains)
-    try {
-      const resp = await client.research({
-        query,
-        ...(provider ? { provider } : {}),
-        ...(typeof args.effort === 'string' ? { effort: args.effort } : {}),
-        ...(maxResults != null ? { maxResults } : {}),
-        ...(searchRecency ? { searchRecency } : {}),
-        ...(includeDomains ? { includeDomains } : {}),
-        ...(excludeDomains ? { excludeDomains } : {}),
-        ...(args.outputSchema !== undefined ? { outputSchema: args.outputSchema } : {}),
-      })
-      const sources = resp.results ?? []
-      const sourceList = sources.length
-        ? `\n\nSources:\n${sources.map((h, i) => `${i + 1}. ${h.title}\n   ${h.url}`).join('\n')}`
-        : ''
-      const text = `${resp.answer ?? ''}${sourceList}`.trim() || `No research result for "${resp.query ?? query}".`
-      ok(id, { content: [{ type: 'text', text }] })
-    } catch (e) {
-      toolError(id, e instanceof Error ? e.message : String(e))
-    }
+  async function webSearch(args: ToolArgs): Promise<string> {
+    const query = requireQuery(args, 'web_search')
+    const resp = await client.search({
+      query,
+      ...given({
+        provider: requireEnum(args.provider, SEARCH_PROVIDERS, 'provider'),
+        searchRecency: requireEnum(args.recency, RECENCY_WINDOWS, 'recency'),
+        ...sourceLimits(args),
+      }),
+    })
+    const hits = resp.data ?? []
+    return hits.length
+      ? hits.map((h, i) => `${i + 1}. ${h.title}\n   ${h.url}${h.snippet ? `\n   ${h.snippet}` : ''}`).join('\n\n')
+      : `No results for "${resp.query ?? query}".`
+  }
+
+  async function deepResearch(args: ToolArgs): Promise<string> {
+    const query = requireQuery(args, 'deep_research')
+    const resp = await client.research({
+      query,
+      ...given({
+        provider: requireEnum(args.provider, RESEARCH_PROVIDERS, 'provider'),
+        searchRecency: requireEnum(args.searchRecency, RECENCY_WINDOWS, 'searchRecency'),
+        effort: typeof args.effort === 'string' ? args.effort : undefined,
+        outputSchema: args.outputSchema,
+        ...sourceLimits(args),
+      }),
+    })
+    const sources = resp.results ?? []
+    const sourceList = sources.length
+      ? `\n\nSources:\n${sources.map((h, i) => `${i + 1}. ${h.title}\n   ${h.url}`).join('\n')}`
+      : ''
+    return `${resp.answer ?? ''}${sourceList}`.trim() || `No research result for "${resp.query ?? query}".`
   }
 
   for await (const line of rl) {

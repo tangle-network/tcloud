@@ -81,6 +81,36 @@ describe('tcloud sandbox facade', () => {
     }
   })
 
+  it('fetches and checks the attestation of a new sandbox through the Sandbox SDK', async () => {
+    const nonce = '66'.repeat(32)
+    const routes: unknown[] = []
+    const server = createServer(async (req, res) => {
+      let raw = ''
+      for await (const chunk of req) raw += chunk
+      const body = raw ? JSON.parse(raw) : undefined
+      const attesting = req.url === '/v1/sandboxes/tee-proof/tee/attestation'
+      if (attesting) routes.push({ method: req.method, authorization: req.headers.authorization, body })
+      res.setHeader('Content-Type', 'application/json')
+      res.end(JSON.stringify(attesting
+        ? {
+            sandbox_id: 'tee-proof',
+            attestation: { tee_type: 'tdx', evidence: [9, 9, ...Buffer.from(body.attestation_nonce, 'hex'), ...new Array(32).fill(0), 8, 8], measurement: [0xbe, 0xef], timestamp: Math.floor(Date.now() / 1000) },
+          }
+        : { id: 'tee-proof', status: 'running', filesystemIncarnationId: 'fs-1', filesystemIncarnationProvenance: 'fresh', filesystemIncarnationReadiness: 'ready', metadata: {} }))
+    }).listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const address = server.address() as { port: number }
+    try {
+      const client = new TCloudSandbox({ apiKey: 'local-proof', baseUrl: `http://127.0.0.1:${address.port}/` })
+      const result = await client.create({ tee: 'tdx', attestationNonce: nonce, attestationPolicy: { allowUnverifiedHardware: true } })
+      expect(routes).toEqual([{ method: 'POST', authorization: 'Bearer local-proof', body: { attestation_nonce: nonce } }])
+      expect(result.attestationStatus).toMatchObject({ verified: true, nonceBound: true })
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>(resolve => server.close(() => resolve()))
+    }
+  })
+
   it('omits resources when neither cpu/mem/disk nor accelerator is set', () => {
     expect(buildSandboxCreateOptions({ name: 'cpu-only' }).resources).toBeUndefined()
   })

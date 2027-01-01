@@ -121,25 +121,13 @@ export interface TCloudSandboxConfig {
 
 const DEFAULT_SANDBOX_URL = 'https://sandbox.tangle.tools'
 
-interface TeeAttestationResponse {
-  attestation?: unknown
-  attestationNonce?: string
-  [key: string]: unknown
-}
-
 export class TCloudSandbox {
   private readonly client: Sandbox
-  private readonly apiKey: string
-  private readonly baseUrl: string
-  private readonly timeoutMs: number | undefined
 
   constructor(config: TCloudSandboxConfig) {
-    this.apiKey = config.apiKey
-    this.baseUrl = (config.baseUrl ?? DEFAULT_SANDBOX_URL).replace(/\/+$/, '')
-    this.timeoutMs = config.timeoutMs
     this.client = new Sandbox({
-      apiKey: this.apiKey,
-      baseUrl: this.baseUrl,
+      apiKey: config.apiKey,
+      baseUrl: (config.baseUrl ?? DEFAULT_SANDBOX_URL).replace(/\/+$/, ''),
       timeoutMs: config.timeoutMs,
     })
   }
@@ -164,16 +152,10 @@ export class TCloudSandbox {
       verify: effectiveVerify,
     })
     const sandbox = await this.client.create(createOptions as Parameters<Sandbox['create']>[0])
-    this.attachTeeApiFallbacks(sandbox)
 
     let attestation = attestationFromMetadata((sandbox as any).metadata)
     if ((effectiveVerify || createOptions.confidential?.attestationNonce) && !attestation) {
-      const getTeeAttestation = (sandbox as any).getTeeAttestation
-      if (typeof getTeeAttestation !== 'function') {
-        throw new Error('Installed @tangle-network/sandbox does not expose TEE attestation fetching')
-      }
-      attestation = (await getTeeAttestation.call(
-        sandbox,
+      attestation = (await sandbox.getTeeAttestation(
         createOptions.confidential?.attestationNonce
           ? { attestationNonce: createOptions.confidential.attestationNonce }
           : undefined,
@@ -208,74 +190,6 @@ export class TCloudSandbox {
         errors: verification?.errors ?? [],
       },
     }
-  }
-
-  private attachTeeApiFallbacks(sandbox: unknown): void {
-    if (typeof sandbox !== 'object' || sandbox === null) return
-    const target = sandbox as {
-      id?: unknown
-      getTeeAttestation?: (options?: { attestationNonce?: string }) => Promise<TeeAttestationResponse>
-      getTeePublicKey?: () => Promise<unknown>
-    }
-    if (typeof target.id !== 'string' || target.id.length === 0) return
-
-    if (typeof target.getTeeAttestation !== 'function') {
-      target.getTeeAttestation = options =>
-        this.fetchTeeAttestation(target.id as string, options?.attestationNonce)
-    }
-    if (typeof target.getTeePublicKey !== 'function') {
-      target.getTeePublicKey = () => this.fetchTeePublicKey(target.id as string)
-    }
-  }
-
-  private async fetchTeeAttestation(
-    sandboxId: string,
-    attestationNonce?: string,
-  ): Promise<TeeAttestationResponse> {
-    const response = await this.fetchSandboxApi(
-      `/v1/sandboxes/${encodeURIComponent(sandboxId)}/tee/attestation`,
-      {
-        method: attestationNonce ? 'POST' : 'GET',
-        body: attestationNonce
-          ? JSON.stringify({ attestation_nonce: attestationNonce })
-          : undefined,
-      },
-    )
-    const data = await response.json() as TeeAttestationResponse
-    if (attestationNonce && !data.attestationNonce) {
-      data.attestationNonce = attestationNonce
-    }
-    return data
-  }
-
-  private async fetchTeePublicKey(sandboxId: string): Promise<unknown> {
-    const response = await this.fetchSandboxApi(
-      `/v1/sandboxes/${encodeURIComponent(sandboxId)}/tee/public-key`,
-      { method: 'GET' },
-    )
-    return response.json()
-  }
-
-  private async fetchSandboxApi(path: string, options: RequestInit): Promise<Response> {
-    const headers = new Headers(options.headers)
-    headers.set('Authorization', `Bearer ${this.apiKey}`)
-    if (options.body && !headers.has('Content-Type')) {
-      headers.set('Content-Type', 'application/json')
-    }
-
-    const response = await fetch(`${this.baseUrl}${path}`, {
-      ...options,
-      headers,
-      signal: options.signal ?? (
-        this.timeoutMs ? AbortSignal.timeout(this.timeoutMs) : undefined
-      ),
-    })
-
-    if (!response.ok) {
-      const body = await response.text()
-      throw new Error(`Sandbox API ${path} failed with HTTP ${response.status}: ${body}`)
-    }
-    return response
   }
 }
 
