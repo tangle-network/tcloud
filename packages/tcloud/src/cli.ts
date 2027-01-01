@@ -9,7 +9,7 @@
 
 import { Command } from 'commander'
 import type { DecisionQuestion, SystemOneQuestion } from './decisions'
-import { TCloud } from './index'
+import { TCloud, TCloudError } from './index'
 import { generateWallet, signSpendAuth, estimateCost, type ShieldedWallet } from './shielded'
 import { TCloudSandbox, type TCloudSandboxTee } from './sandbox'
 import { packageVersion } from './version'
@@ -230,12 +230,13 @@ async function runDeviceFlow(mode: 'signup' | 'login'): Promise<void> {
 auth.command('signup').description('Create an account via browser (device flow)').action(() => runDeviceFlow('signup'))
 auth.command('login').description('Log in via browser (device flow)').action(() => runDeviceFlow('login'))
 
-auth.command('logout').description('Remove stored credentials').action(() => {
+function logout() {
   const c = loadConfig()
   delete c.apiKey
   saveConfig(c)
   console.log(`  ✓ Logged out. Config kept at ${CONFIG_FILE}.`)
-})
+}
+auth.command('logout').description('Remove stored credentials').action(logout)
 
 /** One line from a person, which the terminal does not show, or from a pipe. Empty when they stop or nothing comes. */
 function readKey(): Promise<string> {
@@ -267,50 +268,30 @@ auth.command('status').description('Show auth status').action(() => {
   if (w.length) console.log(`  Shielded wallets: ${w.length}`)
 })
 
-auth.command('whoami').description('Show logged-in account details').action(async () => {
+async function whoami() {
   const c = loadConfig()
   if (!c.apiKey) { console.log('  ✗ Not authenticated. Run: tcloud auth signup'); return }
   try {
-    const res = await fetch(`${c.apiUrl}/api/auth/userinfo`, {
-      headers: { Authorization: `Bearer ${c.apiKey}` },
-    })
-    if (!res.ok) {
-      console.log(`  ✗ Auth check failed (${res.status}). Your key may be revoked — run: tcloud auth login`)
-      return
-    }
-    const me = await res.json() as any
-    const user = me.user ?? {}
-    const sub = me.subscription
-    console.log(`  Email:   ${user.email ?? 'n/a'}`)
-    console.log(`  User:    ${user.name ?? user.id ?? 'n/a'}`)
-    console.log(`  Plan:    ${sub?.plan ?? 'free'}`)
-    console.log(`  Balance: $${Number(me.balance ?? 0).toFixed(4)}`)
+    const { user, balance, subscription } = await new TCloud({ baseURL: `${c.apiUrl}/v1`, apiKey: c.apiKey }).userInfo()
+    console.log(`  Email:   ${user?.email ?? 'n/a'}`)
+    console.log(`  User:    ${user?.name ?? user?.id ?? 'n/a'}`)
+    console.log(`  Plan:    ${subscription?.plan ?? 'free'}`)
+    console.log(`  Balance: $${Number(balance ?? 0).toFixed(4)}`)
     console.log(`  Key:     ${c.apiKey.slice(0, 15)}...${c.apiKey.slice(-4)}`)
     console.log(`  API:     ${c.apiUrl}`)
   } catch (e: any) {
-    console.log(`  ✗ ${e.message ?? e}`)
+    console.log(e instanceof TCloudError && e.status === 401
+      ? '  ✗ Auth check failed (401). Your key may be revoked. Run: tcloud auth login'
+      : `  ✗ ${e.message ?? e}`)
   }
-})
+}
+auth.command('whoami').description('Show logged-in account details').action(whoami)
 
 // Top-level aliases — turso-style ergonomics: `tcloud signup` works as well as `tcloud auth signup`.
 program.command('signup').description('Create an account via browser (alias for `auth signup`)').action(() => runDeviceFlow('signup'))
 program.command('login').description('Log in via browser (alias for `auth login`)').action(() => runDeviceFlow('login'))
-program.command('logout').description('Remove stored credentials (alias for `auth logout`)').action(() => {
-  const c = loadConfig(); delete c.apiKey; saveConfig(c)
-  console.log(`  ✓ Logged out.`)
-})
-program.command('whoami').description('Show logged-in account (alias for `auth whoami`)').action(async () => {
-  const c = loadConfig()
-  if (!c.apiKey) { console.log('  ✗ Not authenticated. Run: tcloud signup'); return }
-  try {
-    const res = await fetch(`${c.apiUrl}/api/auth/userinfo`, { headers: { Authorization: `Bearer ${c.apiKey}` } })
-    if (!res.ok) { console.log(`  ✗ Auth failed (${res.status}). Run: tcloud login`); return }
-    const me = await res.json() as any
-    const user = me.user ?? {}
-    const sub = me.subscription
-    console.log(`  ${user.email ?? user.name ?? user.id}  ·  $${Number(me.balance ?? 0).toFixed(4)}  ·  ${sub?.plan ?? 'free'}`)
-  } catch (e: any) { console.log(`  ✗ ${e.message ?? e}`) }
-})
+program.command('logout').description('Remove stored credentials (alias for `auth logout`)').action(logout)
+program.command('whoami').description('Show logged-in account (alias for `auth whoami`)').action(whoami)
 
 // ── wallet ──
 
@@ -828,6 +809,7 @@ keys.command('list').description('List API keys').action(async () => {
       headers: config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {},
     })
     const data = await res.json() as any
+    if (!res.ok) { console.error('Error:', data.error?.message ?? data.error ?? `HTTP ${res.status}`); return }
     if (data.keys?.length) data.keys.forEach((k: any) => console.log(`  ${k.id.slice(0, 8)} ${k.name.padEnd(20)} ${k.keyPrefix}`))
     else console.log('No keys.')
   } catch (e: any) { console.error('Error:', e.message) }
