@@ -392,7 +392,7 @@ const { totalSpent, requestCount } = client.usage
 
 ```bash
 tcloud auth login              # Browser-based device flow
-tcloud auth set-key sk-tan-... # Set key directly
+tcloud auth set-key            # Paste a key: it stays hidden and out of your shell history
 tcloud auth status             # Check current auth
 ```
 
