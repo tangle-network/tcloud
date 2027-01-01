@@ -68,7 +68,8 @@ export function eventJson<T>(data: string): T | undefined {
 
 /**
  * The chunks of a streamed chat answer. `[DONE]` or a `finish_reason` marks a whole answer;
- * an error event, a broken connection or an end without either throws.
+ * an error event, a broken connection or an end without either throws. So do the finish reasons
+ * `error` and `timeout`, which the Router and cli-bridge can send before `[DONE]` without an error event.
  */
 export async function* chatChunks(res: Response): AsyncGenerator<ChatCompletionChunk> {
   let finished = false
@@ -77,8 +78,11 @@ export async function* chatChunks(res: Response): AsyncGenerator<ChatCompletionC
     const chunk = eventJson<ChatCompletionChunk & ErrorBody>(data)
     if (!chunk) continue
     if (chunk.error) throw streamError(chunk.error)
-    finished ||= chunk.choices?.some(choice => choice.finish_reason != null) ?? false
     yield chunk
+    const reasons = chunk.choices?.map(choice => choice.finish_reason) ?? []
+    if (reasons.includes('error')) throw streamError({})
+    if (reasons.includes('timeout')) throw streamError({ message: 'The model ran out of time', status: 504 })
+    finished ||= reasons.some(reason => reason != null)
   }
   if (!finished) throw new TCloudError(502, 'The answer stopped before the model finished')
 }

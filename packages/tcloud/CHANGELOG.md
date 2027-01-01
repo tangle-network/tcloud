@@ -2,7 +2,7 @@
 
 ## 1.0.5
 
-- A streamed answer that fails or is cut off now throws a `TCloudError`. Before, `chatStream`, `askStream` and bridge sessions returned normally when the server sent an error event or the stream just ended, and a half answer looked like a whole one. `[DONE]` or a `finish_reason` marks the end of a whole answer.
+- A streamed answer that fails or is cut off now throws a `TCloudError`. Before, `chatStream`, `askStream` and bridge sessions returned normally when the server sent an error event or the stream just ended, and a half answer looked like a whole one. `[DONE]` or a `finish_reason` other than `error` or `timeout` marks the end of a whole answer.
 - Leaving the loop early closes the connection.
 - `tcloud auth set-key` asks for the key when you give none. `tcloud whoami` and `tcloud auth whoami` show the same details.
 

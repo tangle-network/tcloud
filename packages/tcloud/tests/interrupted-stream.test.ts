@@ -79,6 +79,17 @@ describe('a streamed answer over a real connection', () => {
     expect(error).toMatchObject({ name: 'TCloudError', status, message: 'Out of credit' })
   })
 
+  // The Router and cli-bridge end a failed run this way when they have no reason to report.
+  it.each([
+    ['error', 502, 'The model stream failed'],
+    ['timeout', 504, 'The model ran out of time'],
+  ])('takes the finish reason "%s" for a failure, and keeps the text that came with it', async (reason, status, message) => {
+    turns = [(res) => { say(res, 'half '); say(res, 'of it', reason); res.end('data: [DONE]\n\n') }]
+    const { text, error } = await read(client().askStream('hi'))
+    expect(text).toBe('half of it')
+    expect(error).toMatchObject({ name: 'TCloudError', status, message })
+  })
+
   it.each([
     ['[DONE] without a finish reason', (res: ServerResponse) => { say(res, 'whole'); res.end('data: [DONE]') }],
     ['a finish reason without [DONE]', (res: ServerResponse) => { say(res, 'whole', 'stop'); res.end() }],
