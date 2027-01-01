@@ -216,6 +216,8 @@ for await (const chunk of client.askStream('Hello', 'claude-sonnet-4-6')) {
 }
 ```
 
+When the answer fails or is cut off in the middle, the loop throws a `TCloudError`, so a half answer never looks like a whole one. The text you already received stays yours. The SDK does not ask again by itself: with a bridge session, send the next message to go on in the same conversation.
+
 ### Full Chat Completion
 
 OpenAI-compatible request/response format:

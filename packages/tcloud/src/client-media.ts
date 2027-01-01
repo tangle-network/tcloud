@@ -1,4 +1,4 @@
-import { defineService, TCloudError } from './client-service'
+import { defineService, eventJson, serverError, serverEvents, TCloudError } from './client-service'
 import type {
   ImageEditAttachment,
   ImageEditOptions,
@@ -17,6 +17,8 @@ import type {
   JobEvent,
   WatchJobOptions,
 } from './types'
+
+const TERMINAL_JOB_STATUSES: ReadonlySet<string> = new Set(['completed', 'failed', 'cancelled'])
 
 export const mediaMethods = defineService({
   /** Generate images */
@@ -203,49 +205,22 @@ export const mediaMethods = defineService({
       }, true)
 
       if (!res.ok) {
-        const err = await res.json().catch(() => ({ error: res.statusText }))
-        throw new TCloudError(res.status, err.error?.message || err.error || res.statusText)
+        throw serverError(res.status, await res.json().catch(() => null), res.statusText)
       }
 
-      const reader = res.body!.getReader()
-      const decoder = new TextDecoder()
-      let buf = ''
-      const terminalStatuses = new Set(['completed', 'failed', 'cancelled'])
+      for await (const data of serverEvents(res)) {
+        const event = eventJson<JobEvent>(data)
+        if (!event) continue
 
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) {
-          throw new TCloudError(502, `SSE stream ended without terminal event for job ${jobId}`)
+        try {
+          options?.onEvent?.(event)
+        } catch (cbErr) {
+          console.error('watchJob onEvent callback error:', cbErr)
         }
-        buf += decoder.decode(value, { stream: true })
-        if (buf.length > 1_048_576) throw new TCloudError(502, 'SSE buffer overflow — server sent >1MB without newline')
 
-        const lines = buf.split('\n')
-        buf = lines.pop() || ''
-
-        for (const line of lines) {
-          if (!line.startsWith('data: ')) continue
-          const data = line.slice(6).trim()
-          if (!data || data === '[DONE]') continue
-
-          let event: JobEvent
-          try {
-            event = JSON.parse(data) as JobEvent
-          } catch {
-            continue
-          }
-
-          try {
-            options?.onEvent?.(event)
-          } catch (cbErr) {
-            console.error('watchJob onEvent callback error:', cbErr)
-          }
-
-          if (terminalStatuses.has(event.status)) {
-            return event
-          }
-        }
+        if (TERMINAL_JOB_STATUSES.has(event.status)) return event
       }
+      throw new TCloudError(502, `SSE stream ended without terminal event for job ${jobId}`)
     } catch (err: any) {
       if (err?.name === 'AbortError') {
         throw new TCloudError(408, `Job ${jobId} timed out after ${timeout}ms`)

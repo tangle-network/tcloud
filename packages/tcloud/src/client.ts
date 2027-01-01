@@ -28,7 +28,7 @@ import { createDecisions, decisionMethods } from './client-decisions'
 import { keyMethods } from './client-keys'
 import { mediaMethods } from './client-media'
 import { searchMethods } from './client-search'
-import { TCloudError } from './client-service'
+import { chatChunks, serverError, TCloudError } from './client-service'
 
 export { TCloudError }
 
@@ -473,8 +473,7 @@ export class TCloudClient {
     this.checkLimits()
     const res = await this._proxiedFetch(url, { method: 'POST', headers, body: formData }, false)
     if (!res.ok) {
-      const err = await res.json().catch(() => ({ error: res.statusText }))
-      throw new TCloudError(res.status, err.error?.message || err.error || err.message || res.statusText)
+      throw serverError(res.status, await res.json().catch(() => null), res.statusText)
     }
     this._requestCount++
     return res.json()
@@ -519,8 +518,7 @@ export class TCloudClient {
         }
 
         // Not retryable or exhausted retries
-        const err = await res.json().catch(() => ({ error: res.statusText }))
-        throw new TCloudError(res.status, err.error?.message || err.error || err.message || res.statusText)
+        throw serverError(res.status, await res.json().catch(() => null), res.statusText)
       } catch (e: any) {
         // Caller cancellation is not a timeout and must never start another attempt.
         init.signal?.throwIfAborted()
@@ -706,7 +704,10 @@ export class TCloudClient {
     return completion
   }
 
-  /** Chat completion (streaming) — returns an async iterator of chunks */
+  /**
+   * Chat completion (streaming) — returns an async iterator of chunks.
+   * Throws a {@link TCloudError} when the answer fails or is cut off in the middle.
+   */
   async *chatStream(options: ChatOptions): AsyncGenerator<ChatCompletionChunk> {
     this.checkLimits()
     this._requestCount++
@@ -722,30 +723,7 @@ export class TCloudClient {
       signal: options.signal,
     }, true)
 
-    const reader = res.body!.getReader()
-    const decoder = new TextDecoder()
-    let buf = ''
-
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      buf += decoder.decode(value, { stream: true })
-      if (buf.length > 1_048_576) throw new TCloudError(502, 'SSE buffer overflow — server sent >1MB without newline')
-
-      const lines = buf.split('\n')
-      buf = lines.pop() || ''
-
-      for (const line of lines) {
-        if (!line.startsWith('data: ')) continue
-        const data = line.slice(6).trim()
-        if (data === '[DONE]') {
-          return
-        }
-        try {
-          yield JSON.parse(data) as ChatCompletionChunk
-        } catch {}
-      }
-    }
+    yield* chatChunks(res)
   }
 
   /**
