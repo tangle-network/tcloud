@@ -7,16 +7,16 @@
  * 2. Router correctly rejects requests to non-existent services/blueprints
  * 3. Router returns structured errors for invalid routing
  *
- * Requires: TANGLE_API_KEY=sk-tan-xxx
- * Run: TANGLE_API_KEY=sk-tan-xxx npx vitest run tests/operator-routing.test.ts
+ * Gated by TCLOUD_LIVE_ROUTER_E2E=1 with TANGLE_API_KEY set:
+ * TCLOUD_LIVE_ROUTER_E2E=1 TANGLE_API_KEY=sk-tan-xxx pnpm test:e2e operator-routing
  */
-import { describe, it, expect, beforeAll } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { TCloud } from '../src/index'
 
 const API_KEY = process.env.TANGLE_API_KEY ?? process.env.TCLOUD_API_KEY
-const describeIf = (condition: boolean) => condition ? describe : describe.skip
+const describeLive = process.env.TCLOUD_LIVE_ROUTER_E2E === '1' ? describe : describe.skip
 
-describeIf(!!API_KEY)('operator routing via tcloud SDK', () => {
+describeLive('operator routing via tcloud SDK', () => {
   describe('non-existent service/blueprint returns structured error', () => {
     it('serviceId that does not exist returns "not available" error', async () => {
       const client = new TCloud({

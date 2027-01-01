@@ -75,8 +75,8 @@ describe('pricingSpectrum', () => {
       },
     ]))
 
-    const spectrum = await client.pricingSpectrum({ tiers: 2 })
-    const gpuTier = spectrum.find(t => t.config.gpu >= 1 && !t.config.tee)
+    const spectrum = await client.pricingSpectrum({ tiers: 7 })
+    const gpuTier = spectrum.find(t => t.tier === 'gpu')
 
     // Should have DIFFERENT cheapest vs priciest (op1 vs op2)
     expect(gpuTier).toBeDefined()
@@ -151,8 +151,8 @@ describe('pricingSpectrum', () => {
       { id: 'op2', gpuCount: 1, models: [{ modelId: 'qwen', inputPrice: 0.002, outputPrice: 0 }] },
     ]))
 
-    const spectrum = await client.pricingSpectrum({ model: 'llama', tiers: 2 })
-    const gpuTier = spectrum.find(t => t.config.gpu >= 1)
+    const spectrum = await client.pricingSpectrum({ model: 'llama', tiers: 7 })
+    const gpuTier = spectrum.find(t => t.tier === 'gpu')
 
     // Both operators match GPU requirements, but only op1 serves 'llama'
     expect(gpuTier!.availableOperators).toBe(2)
@@ -191,8 +191,8 @@ describe('pricingSpectrum', () => {
       { id: 'mid', gpuCount: 1, models: [{ modelId: 'm', inputPrice: 0.050, outputPrice: 0 }] },
     ]))
 
-    const spectrum = await client.pricingSpectrum({ model: 'm', tiers: 2 })
-    const gpuTier = spectrum.find(t => t.config.gpu >= 1)!
+    const spectrum = await client.pricingSpectrum({ model: 'm', tiers: 7 })
+    const gpuTier = spectrum.find(t => t.tier === 'gpu')!
 
     expect(gpuTier.cheapestPrice).toBe(0.001)
     expect(gpuTier.priciestPrice).toBe(0.999)
@@ -205,8 +205,8 @@ describe('pricingSpectrum', () => {
       { id: 'op2', gpuCount: 1, models: [{ modelId: 'm', inputPrice: 0.005, outputPrice: 0 }] },
     ]))
 
-    const spectrum = await client.pricingSpectrum({ model: 'm', tiers: 2 })
-    const gpuTier = spectrum.find(t => t.config.gpu >= 1)!
+    const spectrum = await client.pricingSpectrum({ model: 'm', tiers: 7 })
+    const gpuTier = spectrum.find(t => t.tier === 'gpu')!
 
     expect(gpuTier.cheapestPrice).toBe(0.005)
     expect(gpuTier.priciestPrice).toBeUndefined()
