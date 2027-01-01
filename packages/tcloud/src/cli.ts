@@ -307,26 +307,35 @@ wallet.command('list').description('List wallets').action(() => {
 
 // ── decisions / systemone / key scope ──
 
+/** Splits `name=value` at the first equals sign; the value may hold more of them. */
+function named(spec: string, usage: string): [name: string, value: string] {
+  const eq = spec.indexOf('=')
+  if (eq <= 0) throw new Error(usage)
+  return [spec.slice(0, eq), spec.slice(eq + 1)]
+}
+
 program.command('decide')
   .description('Ask decision questions about an input (OpenAI Decisions wire)')
   .argument('<input>', 'The input to evaluate')
   .option('-m, --model <model>', 'Decision model', 'gpt-6-luna')
   .option('-p, --predicate <instructions...>', 'Predicate question(s): how likely is this true?')
-  .option('-c, --choice <name=options...>', 'Choice question: name then 2+ comma-separated options')
+  .option('-c, --choice <name=options...>', 'Choice question(s): name then 2+ comma-separated options')
   .action(async (input, opts) => {
     const client = getClient()
     const questions: DecisionQuestion[] = []
     for (const instructions of opts.predicate ?? []) {
       questions.push({ type: 'predicate', instructions })
     }
-    if (opts.choice) {
-      // `--choice name=a,b` or `--choice name a,b`
-      const [name, options] = opts.choice.join('=').split('=')
-      if (!options) throw new Error('--choice expects name=option,option')
+    // `--choice name=a,b`, also several times, or the older `--choice name a,b`
+    const choices: string[] = opts.choice ?? []
+    for (const spec of choices.length === 2 && !choices[0]!.includes('=') ? [choices.join('=')] : choices) {
+      const [name, list] = named(spec, '--choice expects name=option,option')
+      const options = list.split(',').map(value => value.trim()).filter(Boolean)
+      if (options.length < 2) throw new Error('--choice expects name=option,option')
       questions.push({
         type: 'choice', name,
         instructions: `Choose the best option for: ${name}`,
-        choices: String(options).split(',').map((v: string) => ({ value: v.trim() })),
+        choices: options.map(value => ({ value })),
       })
     }
     if (questions.length === 0) throw new Error('Ask at least one question: --predicate "..." and/or --choice name=a,b')
@@ -343,9 +352,8 @@ program.command('systemone')
     const client = getClient()
     const questions: Record<string, SystemOneQuestion> = {}
     for (const spec of opts.noul ?? []) {
-      const eq = spec.indexOf('=')
-      if (eq <= 0) throw new Error('--noul expects name=instructions')
-      questions[spec.slice(0, eq)] = { type: 'noul', instructions: spec.slice(eq + 1) }
+      const [name, instructions] = named(spec, '--noul expects name=instructions')
+      questions[name] = { type: 'noul', instructions }
     }
     if (Object.keys(questions).length === 0) throw new Error('Ask at least one question: --noul name=instructions')
     const { result, receipts } = await client.systemone({ model: opts.model, state, questions })

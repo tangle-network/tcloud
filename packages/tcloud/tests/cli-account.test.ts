@@ -153,6 +153,17 @@ globalThis.fetch = (url, init) => real(String(url).replace('https://id.tangle.to
     expect(code).toBe(0)
   })
 
+  it('asks every choice question with all its options, and refuses one option alone', async () => {
+    const asked = await tcloud(['decide', 'A shirt', '--choice', 'size=a=1,b=2', '--choice', 'color=red,blue'])
+    expect(asked.printed).toContain('size: b=2 (90% confident)')
+    expect(asked.printed).toContain('color: blue (90% confident)')
+    expect(asked.code).toBe(0)
+
+    const refused = await tcloud(['decide', 'A shirt', '--choice', 'size=small'])
+    expect(refused.printed).toContain('--choice expects name=option,option')
+    expect(refused.code).toBe(1)
+  })
+
   it('fails when a chat answer was cut off', async () => {
     const { code, printed } = await tcloud(['chat', 'Hello'])
     expect(printed).toContain('Half an ans')
