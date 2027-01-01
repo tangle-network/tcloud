@@ -72,6 +72,26 @@ describe('searchModels()', () => {
   })
 })
 
+describe('estimateCost()', () => {
+  let originalFetch: typeof globalThis.fetch
+  beforeEach(() => { originalFetch = globalThis.fetch })
+  afterEach(() => { globalThis.fetch = originalFetch })
+
+  it('prices input and output tokens from the catalog entry of the requested model', async () => {
+    const fetch = mockFetch({ data: [
+      { id: 'other-model', name: 'Other', context_length: 8_000, pricing: { prompt: '1', completion: '1' } },
+      { id: 'priced-model', name: 'Priced', context_length: 8_000, pricing: { prompt: '0.000002', completion: '0.00001' } },
+    ] })
+    globalThis.fetch = fetch
+    const client = new TCloudClient({ apiKey: 'sk-tan-test' })
+    const cost = await client.estimateCost({ model: 'priced-model', inputTokens: 1_000, outputTokens: 500 })
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(['https://router.tangle.tools/v1/models'])
+    expect(cost.inputCost).toBeCloseTo(0.002, 12)
+    expect(cost.outputCost).toBeCloseTo(0.005, 12)
+    expect(cost.total).toBeCloseTo(0.007, 12)
+  })
+})
+
 describe('operators()', () => {
   let originalFetch: typeof globalThis.fetch
   beforeEach(() => { originalFetch = globalThis.fetch })

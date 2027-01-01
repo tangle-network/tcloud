@@ -14,7 +14,9 @@ import { describe, it, expect } from 'vitest'
 import { TCloud } from '../src/index'
 
 const API_KEY = process.env.TANGLE_API_KEY ?? process.env.TCLOUD_API_KEY
-const describeLive = process.env.TCLOUD_LIVE_ROUTER_E2E === '1' ? describe : describe.skip
+const enabled = process.env.TCLOUD_LIVE_ROUTER_E2E === '1'
+if (enabled && !API_KEY) throw new Error('TANGLE_API_KEY is required when TCLOUD_LIVE_ROUTER_E2E=1')
+const describeLive = enabled ? describe : describe.skip
 
 describeLive('operator routing via tcloud SDK', () => {
   describe('non-existent service/blueprint returns structured error', () => {
